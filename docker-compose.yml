@@ -1,0 +1,82 @@
+# RustFS ve PostgreSQL (traindb) zaten ayrı container'larda çalışıyor;
+# buradan onlara host.docker.internal üzerinden erişilir.
+name: dataops
+
+services:
+  airflow-db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: ${AIRFLOW_DB_PASSWORD}
+      POSTGRES_DB: airflow
+    volumes:
+      - airflow-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U airflow"]
+      interval: 5s
+      retries: 20
+
+  airflow:
+    image: apache/airflow:3.3.0
+    container_name: airflow3
+    command: standalone
+    depends_on:
+      airflow-db:
+        condition: service_healthy
+      spark_client:
+        condition: service_started
+    ports:
+      - "127.0.0.1:8088:8080"
+    environment:
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:${AIRFLOW_DB_PASSWORD}@airflow-db/airflow
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__CORE__PARALLELISM: "4"
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "false"
+      # Yalnızca yerel geliştirme: arayüz giriş istemez, port sadece 127.0.0.1'e açık.
+      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_ALL_ADMINS: "true"
+      # CI: DAG'lar GitHub'daki main branch'inden okunur.
+      AIRFLOW__DAG_PROCESSOR__DAG_BUNDLE_CONFIG_LIST: >-
+        [{"name": "github_main",
+          "classpath": "airflow.providers.git.bundles.git.GitDagBundle",
+          "kwargs": {"repo_url": "${REPO_URL}", "tracking_ref": "main",
+                     "subdir": "dags", "refresh_interval": 30}}]
+      AIRFLOW__DAG_PROCESSOR__BUNDLE_REFRESH_CHECK_INTERVAL: "10"
+      AIRFLOW_VAR_REPO_URL: ${REPO_URL}
+      AIRFLOW_CONN_SPARK_CLIENT: >-
+        {"conn_type": "ssh", "host": "spark_client", "port": 22,
+         "login": "spark", "password": "${SSH_PASSWORD}"}
+      AIRFLOW_CONN_RUSTFS: >-
+        {"conn_type": "generic", "login": "${S3_ACCESS_KEY}", "password": "${S3_SECRET_KEY}",
+         "extra": {"endpoint_url": "${S3_ENDPOINT}"}}
+      AIRFLOW_CONN_TRAINDB: >-
+        {"conn_type": "generic", "host": "${PG_HOST}", "port": ${PG_PORT}, "schema": "traindb",
+         "login": "${PG_USER}", "password": "${PG_PASSWORD}"}
+    restart: unless-stopped
+
+  spark_client:
+    build: ./spark_client
+    image: dataops-spark-client
+    container_name: spark_client
+    environment:
+      SSH_PASSWORD: ${SSH_PASSWORD}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+
+  # Veri üretici: ham CSV'yi bronze bucket'ına yükler (bir kez çalışır, elle çağrılır).
+  data-generator:
+    image: dataops-spark-client
+    profiles: ["tools"]
+    entrypoint: ["python3", "/tools/upload_to_bronze.py"]
+    environment:
+      S3_ENDPOINT: ${S3_ENDPOINT}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY}
+      S3_SECRET_KEY: ${S3_SECRET_KEY}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./tools:/tools:ro
+
+volumes:
+  airflow-db:

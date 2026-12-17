@@ -31,7 +31,7 @@ Sonuç: 37.853 ham satır -> 5.941 temiz satır.
 
 ## Kurulum
 
-Önkoşul: `rustfs` (9000) ve `postgres` (5432) container'ları çalışıyor olmalı.
+Önkoşul: `rustfs` (9000) ve `postgres` container'ları çalışıyor olmalı. `postgres` farklı bir Docker ağındaysa `.env` içindeki `PG_NETWORK` değerini değiştirin.
 
 ```bash
 bash setup_env.sh                          # .env üretir, traindb'yi oluşturur

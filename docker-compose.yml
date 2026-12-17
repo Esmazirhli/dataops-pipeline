@@ -1,5 +1,6 @@
-# RustFS ve PostgreSQL (traindb) zaten ayrı container'larda çalışıyor;
-# buradan onlara host.docker.internal üzerinden erişilir.
+# RustFS ve PostgreSQL (traindb) zaten ayrı container'larda çalışıyor.
+# RustFS'e host.docker.internal:9000, PostgreSQL'e ise kendi Docker ağı üzerinden erişilir
+# (bilgisayarda ayrıca kurulu bir PostgreSQL 5432'yi tutuyor olabilir).
 name: dataops
 
 services:
@@ -62,6 +63,9 @@ services:
       SSH_PASSWORD: ${SSH_PASSWORD}
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    networks:
+      - default
+      - postgres-net
     restart: unless-stopped
 
   # Veri üretici: ham CSV'yi bronze bucket'ına yükler (bir kez çalışır, elle çağrılır).
@@ -77,6 +81,11 @@ services:
       - "host.docker.internal:host-gateway"
     volumes:
       - ./tools:/tools:ro
+
+networks:
+  postgres-net:
+    name: ${PG_NETWORK:-dataops-odev_default}
+    external: true
 
 volumes:
   airflow-db:
